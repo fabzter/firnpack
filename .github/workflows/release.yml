@@ -80,6 +80,7 @@ jobs:
           "CHANGELOG.md",
           "/docs/",
           "docs/real-world-results.json",
+          "tests/upgrade-fixtures.json",
           "/.github/workflows/",
       ):
           assert any(needle in n for n in names), (

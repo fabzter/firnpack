@@ -6,4 +6,5 @@ include SPEC.md CHANGELOG.md AGENTS.md
 recursive-include docs *.md *.json
 recursive-include research *.md
 recursive-include tests *.py
+include tests/upgrade-fixtures.json
 graft .github
