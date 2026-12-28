@@ -377,3 +377,64 @@ def test_a_closed_pipe_ends_quietly(tmp_path):
     assert "Traceback" not in proc.stderr, proc.stderr
     assert "BrokenPipeError" not in proc.stderr, proc.stderr
     assert proc.stdout.strip()  # the first line did arrive
+
+
+def test_main_flushes_stdout_inside_the_guarded_region(tmp_path, monkeypatch):
+    """The shutdown-flush half of the closed-pipe contract.
+
+    CI caught this race on the ubuntu 3.13 legs (2026-12-28): when every
+    write lands in the pipe while the reader is still alive, main()
+    returns with no exception, and it is the INTERPRETER's shutdown flush
+    that hits the dead pipe — after every handler has lost control:
+
+        Exception ignored on flushing sys.stdout:
+        BrokenPipeError: [Errno 32] Broken pipe
+
+    main() must flush stdout itself, inside the try, so this failure
+    takes the quiet BrokenPipeError path (devnull dup2, rc 0) and the
+    shutdown flush is left with an empty buffer.
+    """
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(
+        [sys.executable, str(MODULE), "init"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    (tmp_path / "a.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(MODULE), "commit", "-m", "c1"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    flushed = []
+
+    class StdoutSpy:
+        """Every write succeeds (the reader is still alive); only the
+        flush fails — exactly the shutdown-flush race, moved inside
+        main() where a handler can act on it."""
+
+        def write(self, text):
+            return len(text)
+
+        def flush(self):
+            flushed.append(True)
+            raise BrokenPipeError(32, "Broken pipe")
+
+        def fileno(self):
+            # the handler's devnull dup2 must stay suppressed, and must
+            # never touch the test process's real stdout descriptor
+            raise AttributeError("spy holds no file descriptor")
+
+    monkeypatch.setattr(sys, "stdout", StdoutSpy())
+    rc = firnpack.main(["list-branches"])
+    assert rc == 0
+    assert flushed, (
+        "main() returned without flushing stdout: a reader that leaves "
+        "between the last write and interpreter shutdown fails only at the "
+        "shutdown flush, where no handler can keep the exit quiet"
+    )

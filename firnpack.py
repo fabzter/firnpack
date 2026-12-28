@@ -4352,7 +4352,14 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        return args.func(args)
+        rc = args.func(args)
+        # `firnpack history | head -1`: flush inside the guarded region,
+        # so a reader that leaves between the last write and process
+        # exit raises HERE and takes the quiet BrokenPipeError path
+        # below; afterwards the interpreter's shutdown flush has an
+        # empty buffer and cannot fail once main() has lost control.
+        sys.stdout.flush()
+        return rc
     except BinaryConflict as exc:
         print(
             f"firnpack: the merge left a binary file undecided: "
