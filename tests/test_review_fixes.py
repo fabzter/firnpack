@@ -412,11 +412,15 @@ def test_main_flushes_stdout_inside_the_guarded_region(tmp_path, monkeypatch):
     )
 
     flushed = []
+    devnull_fd = os.open(os.devnull, os.O_WRONLY)
 
     class StdoutSpy:
         """Every write succeeds (the reader is still alive); only the
         flush fails — exactly the shutdown-flush race, moved inside
         main() where a handler can act on it."""
+
+        def __init__(self, fd):
+            self._fd = fd
 
         def write(self, text):
             return len(text)
@@ -426,12 +430,17 @@ def test_main_flushes_stdout_inside_the_guarded_region(tmp_path, monkeypatch):
             raise BrokenPipeError(32, "Broken pipe")
 
         def fileno(self):
-            # the handler's devnull dup2 must stay suppressed, and must
-            # never touch the test process's real stdout descriptor
-            raise AttributeError("spy holds no file descriptor")
+            # a real descriptor, on the null device: colorized argparse
+            # (3.14+) probes fileno() before main()'s try block, and the
+            # BrokenPipeError handler's dup2 lands on the same null fd —
+            # never on the test process's real stdout
+            return self._fd
 
-    monkeypatch.setattr(sys, "stdout", StdoutSpy())
-    rc = firnpack.main(["list-branches"])
+    monkeypatch.setattr(sys, "stdout", StdoutSpy(devnull_fd))
+    try:
+        rc = firnpack.main(["list-branches"])
+    finally:
+        os.close(devnull_fd)
     assert rc == 0
     assert flushed, (
         "main() returned without flushing stdout: a reader that leaves "
